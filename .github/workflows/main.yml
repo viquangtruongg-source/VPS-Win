@@ -1,4 +1,4 @@
-name: VPS-Windows-Server 
+name: VPSWin
 
 on: 
   workflow_dispatch: 
