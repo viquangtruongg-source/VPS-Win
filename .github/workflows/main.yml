@@ -1,0 +1,72 @@
+name: VPS-Windows-Server 
+
+on: 
+  workflow_dispatch: 
+
+jobs:
+  build:
+    runs-on: windows-2022 
+
+    steps:
+    - name: 1. Tai va Cau hinh Ngrok
+      run: |
+        # Tải Ngrok phiên bản Windows 64-bit bằng curl để đạt tốc độ tối đa
+        curl -L -o ngrok.zip https://equinox.io
+        
+        # Giải nén trực tiếp bằng lệnh tar để tránh lỗi tạo thư mục lồng nhau
+        tar -xf ngrok.zip
+        
+        # Xác thực Token Ngrok lấy từ GitHub Secrets
+        .\ngrok.exe config add-authtoken ${{ secrets.NGROK_AUTH_TOKEN }}
+
+    - name: 2. Kich hoat Remote Desktop (RDP)
+      run: |
+        # Mở tính năng kết nối từ xa trên Windows Server
+        Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
+        # Mở cổng tường lửa cho phép lưu lượng RDP đi qua
+        Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+
+    - name: 3. Tao Tai khoan Administrator
+      run: |
+        # Thiết lập mật khẩu mặc định bảo mật cho máy ảo
+        $Password = ConvertTo-SecureString "GitHubRDP@2026" -AsPlainText -Force
+        # Tạo user mới tên là RDPUser
+        New-LocalUser "RDPUser" -Password $Password -Description "GitHub Premium RDP"
+        # Cấp quyền quản trị cao nhất (Admin) cho user này
+        Add-LocalGroupMember -Group "Administrators" -Member "RDPUser"
+        Add-LocalGroupMember -Group "Remote Desktop Users" -Member "RDPUser"
+
+    - name: 4. Bat dau Mo Cong Tunnel
+      run: |
+        # Kích hoạt Ngrok chạy ngầm để chuyển tiếp cổng RDP (3389)
+        Start-Process .\ngrok.exe -ArgumentList "tcp 3389"
+        # Chờ 12 giây để Ngrok thiết lập kết nối ổn định với máy chủ toàn cầu
+        Start-Sleep -Seconds 12
+
+    - name: 5. Xuat Thong tin va Chay Vong lap Split (Keep Alive)
+      run: |
+        # Truy vấn API nội bộ của Ngrok để lấy địa chỉ IP kết nối từ xa công cộng
+        $ngrok_api = Invoke-RestMethod -Uri "http://127.0.0"
+        $public_url = $ngrok_api.tunnels.public_url
+        $clean_url = $public_url -replace "tcp://", ""
+        
+        Write-Host "========================================="
+        Write-Host "THONG TIN KET NOI MAY AO RDP CUA BAN:"
+        Write-Host "IP COMPUTER: $clean_url"
+        Write-Host "USERNAME   : RDPUser"
+        Write-Host "PASSWORD   : GitHubRDP@2026"
+        Write-Host "========================================="
+        
+        # Thuật toán Split Time: Chia nhỏ thời gian kiểm tra duy trì máy ảo
+        # Giúp log luôn cập nhật, ngăn chặn GitHub Actions tự ngắt do treo (Idle)
+        $total_seconds = 21600 # Thời gian chạy tối đa (6 tiếng)
+        $loop_interval = 300   # Cứ mỗi 5 phút (300 giây) in trạng thái 1 lần
+        $elapsed = 0
+        
+        Write-Host "Bat dau kich hoat vong lap duy tri RDP..."
+        while ($elapsed -lt $total_seconds) {
+            Start-Sleep -Seconds $loop_interval
+            $elapsed += $loop_interval
+            $remaining = ($total_seconds - $elapsed) / 60
+            Write-Host "May ao dang hoat dong tot. Thoi gian con lai: $remaining phut."
+        }
